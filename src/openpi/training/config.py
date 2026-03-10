@@ -20,7 +20,9 @@ import openpi.models.tokenizer as _tokenizer
 import openpi.policies.aloha_policy as aloha_policy
 import openpi.policies.droid_policy as droid_policy
 import openpi.policies.libero_policy as libero_policy
+import openpi.policies.task1_policy as task1_policy
 import openpi.shared.download as _download
+import openpi.shared.nnx_utils as nnx_utils
 import openpi.shared.normalize as _normalize
 import openpi.training.droid_rlds_dataset as droid_rlds_dataset
 import openpi.training.misc.polaris_config as polaris_config
@@ -463,6 +465,55 @@ class LeRobotDROIDDataConfig(DataConfigFactory):
 
 
 @dataclasses.dataclass(frozen=True)
+class LeRobotTask1DataConfig(DataConfigFactory):
+    """
+    Data config for Task1 dataset in LeRobot format.
+    Converts absolute actions to delta actions (relative to the first state in each action chunk).
+    The first 5 dimensions and last 2 dimensions remain absolute, while the middle 14 dimensions are converted to delta.
+    """
+
+    action_dim: int = 21 
+
+    @override
+    def create(self, assets_dirs: pathlib.Path, model_config: _model.BaseModelConfig) -> DataConfig:
+        repack_transform = _transforms.Group(
+            inputs=[
+                _transforms.RepackTransform(
+                    {
+                        "observation/first_person_camera_rgb": "observation.images.first_person_camera_rgb",
+                        # "observation/left_hand_camera_rgb": "observation.images.left_hand_camera_rgb",
+                        "observation/right_hand_camera_rgb": "observation.images.right_hand_camera_rgb",
+                        "observation/state": "observation.state",
+                        "actions": "action",
+                        "prompt": "prompt",
+                    }
+                )
+            ]
+        )
+
+        data_transforms = _transforms.Group(
+            inputs=[task1_policy.Task1Inputs(model_type=model_config.model_type)],
+            outputs=[task1_policy.Task1Outputs(action_dim=self.action_dim)],
+        )
+
+        # delta_action_mask = _transforms.make_bool_mask(-4, 14, -1)
+        # data_transforms = data_transforms.push(
+        #     inputs=[_transforms.DeltaActions(delta_action_mask)],
+        #     outputs=[_transforms.AbsoluteActions(delta_action_mask)],
+        # )
+
+        model_transforms = ModelTransformFactory()(model_config)
+
+        return dataclasses.replace(
+            self.create_base_config(assets_dirs, model_config),
+            repack_transforms=repack_transform,
+            data_transforms=data_transforms,
+            model_transforms=model_transforms,
+            prompt_from_task=True,
+            action_sequence_keys=("action",),
+        )
+
+@dataclasses.dataclass(frozen=True)
 class TrainConfig:
     # Name of the config. Must be unique. Will be used to reference this config.
     name: tyro.conf.Suppress[str]
@@ -507,6 +558,8 @@ class TrainConfig:
     # Number of workers to use for the data loader. Increasing this number will speed up data loading but
     # will increase memory and CPU usage.
     num_workers: int = 2
+    # Maximum number of training examples to use. If None, use all data. Useful for debugging/overfitting.
+    max_train_examples: int | None = None
     # Number of train steps (batches) to run.
     num_train_steps: int = 30_000
 
@@ -929,6 +982,30 @@ _CONFIGS = [
         ),
         weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi0_base/params"),
         num_train_steps=20_000,
+    ),
+    TrainConfig(
+        name="pi05_task2-dataset-v7",
+        model=pi0_config.Pi0Config(pi05=True, action_horizon=16, action_dim=32, discrete_state_input=False),
+        data=LeRobotTask1DataConfig(
+            repo_id="/data/local/mingqiang.geng/projects/task2-dataset-v7",
+            action_dim=21, 
+        ),
+        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
+        batch_size=32,
+        save_interval=500,
+        num_train_steps=30003,
+    ),
+        TrainConfig(
+        name="pi05_task1-dataset-v7",
+        model=pi0_config.Pi0Config(pi05=True, action_horizon=16, action_dim=32, discrete_state_input=False),
+        data=LeRobotTask1DataConfig(
+            repo_id="/data/local/mingqiang.geng/projects/task1-dataset-v7",
+            action_dim=21, 
+        ),
+        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
+        batch_size=32,
+        save_interval=500,
+        num_train_steps=30003,
     ),
     #
     # Debugging configs.
