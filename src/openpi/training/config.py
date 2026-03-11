@@ -988,7 +988,8 @@ _CONFIGS = [
         model=pi0_config.Pi0Config(pi05=True, action_horizon=16, action_dim=32, discrete_state_input=False),
         data=LeRobotTask1DataConfig(
             repo_id="/data/local/mingqiang.geng/projects/task2-dataset-v7",
-            action_dim=21, 
+            assets=AssetsConfig(asset_id="task2"),
+            action_dim=21,
         ),
         weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
         batch_size=32,
@@ -1000,7 +1001,8 @@ _CONFIGS = [
         model=pi0_config.Pi0Config(pi05=True, action_horizon=16, action_dim=32, discrete_state_input=False),
         data=LeRobotTask1DataConfig(
             repo_id="/data/local/mingqiang.geng/projects/task1-dataset-v7",
-            action_dim=21, 
+            assets=AssetsConfig(asset_id="task1"),
+            action_dim=21,
         ),
         weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
         batch_size=32,

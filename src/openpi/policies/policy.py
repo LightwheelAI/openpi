@@ -105,6 +105,69 @@ class Policy(BasePolicy):
         }
         return outputs
 
+    def infer_batch(self, obs_list: list[dict]) -> list[dict]:
+        """Batched inference: single forward pass for multiple observations.
+
+        Applies input transforms per-sample, stacks into a batch, runs the model
+        once, then splits outputs and applies output transforms per-sample.
+
+        Args:
+            obs_list: List of observation dicts (same format as infer()).
+
+        Returns:
+            List of output dicts, one per input observation.
+        """
+        batch_size = len(obs_list)
+        if batch_size == 0:
+            return []
+        if batch_size == 1:
+            return [self.infer(obs_list[0])]
+
+        # 1. Apply input transforms per-sample
+        transformed = []
+        for obs in obs_list:
+            inputs = jax.tree.map(lambda x: x, obs)
+            inputs = self._input_transform(inputs)
+            transformed.append(inputs)
+
+        # 2. Stack into a single batch
+        if not self._is_pytorch_model:
+            batched = jax.tree.map(
+                lambda *xs: jnp.stack([jnp.asarray(x) for x in xs]),
+                *transformed,
+            )
+            self._rng, sample_rng_or_device = jax.random.split(self._rng)
+        else:
+            batched = jax.tree.map(
+                lambda *xs: torch.stack(
+                    [torch.from_numpy(np.array(x)).to(self._pytorch_device) for x in xs]
+                ),
+                *transformed,
+            )
+            sample_rng_or_device = self._pytorch_device
+
+        # 3. Single forward pass
+        observation = _model.Observation.from_dict(batched)
+        start_time = time.monotonic()
+        batch_outputs = {
+            "state": batched["state"],
+            "actions": self._sample_actions(sample_rng_or_device, observation, **dict(self._sample_kwargs)),
+        }
+        model_time = time.monotonic() - start_time
+
+        # 4. Split batch and apply output transforms per-sample
+        results = []
+        for i in range(batch_size):
+            if self._is_pytorch_model:
+                single = jax.tree.map(lambda x: np.asarray(x[i, ...].detach().cpu()), batch_outputs)
+            else:
+                single = jax.tree.map(lambda x: np.asarray(x[i, ...]), batch_outputs)
+            single = self._output_transform(single)
+            single["policy_timing"] = {"infer_ms": model_time * 1000 / batch_size}
+            results.append(single)
+
+        return results
+
     @property
     def metadata(self) -> dict[str, Any]:
         return self._metadata
